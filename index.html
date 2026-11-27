@@ -107,6 +107,14 @@
         ::-webkit-scrollbar { display: none; }
         .animate-fade-in { animation: fadeIn 0.3s ease-out forwards; }
         @keyframes fadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+        .quiz-count-option { position: relative; flex: 1; cursor: pointer; }
+        .quiz-count-option input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+        .quiz-count-option span {
+            display: block; padding: .5rem; border: 1px solid var(--border); border-radius: .75rem;
+            background: var(--card-bg); color: var(--text); font-weight: 700; text-align: center;
+        }
+        .quiz-count-option input:checked + span { background: var(--primary); border-color: var(--primary); color: #111827; }
+        .quiz-count-option input:focus-visible + span { outline: 2px solid var(--primary); outline-offset: 3px; }
     </style>
 </head>
 <body class="transition-colors duration-300">
@@ -273,12 +281,14 @@
             </button>
         </div>
 
-        <div class="bg-[var(--card-bg)] border border-[var(--border)] rounded-2xl p-5 shadow-sm">
-             <h3 class="font-bold mb-3 text-sm text-[var(--text-sub)] uppercase tracking-wider">문제 수 선택</h3>
-             <div class="flex gap-2" id="quiz-count-selector">
-                 <!-- JS로 버튼 렌더링 (5, 10, 20) -->
-             </div>
-        </div>
+        <fieldset class="bg-[var(--card-bg)] border border-[var(--border)] rounded-2xl p-5 shadow-sm">
+            <legend class="px-1 font-bold text-sm text-[var(--text-sub)]">문제 수 선택</legend>
+            <div class="flex gap-2" id="quiz-count-selector">
+                <label class="quiz-count-option"><input type="radio" name="quiz-count" value="5" checked><span>5문제</span></label>
+                <label class="quiz-count-option"><input type="radio" name="quiz-count" value="10"><span>10문제</span></label>
+                <label class="quiz-count-option"><input type="radio" name="quiz-count" value="20"><span>20문제</span></label>
+            </div>
+        </fieldset>
     </div>
 
     <!-- 퀴즈 진행 화면 -->
@@ -1198,28 +1208,26 @@ function speakVocab(e) {
 let quizMode = '';
 let quizPool = [];
 let quizQuestions = [];
-let quizCount = 5;
 let currentQIdx = 0;
 let score = 0;
 let isAnswered = false;
 let incorrectList = []; // For the current session
 
-const ALL_SET_COUNTS = [5, 10, 20];
+const vocabQuizEntries = vocabData.filter(entry => entry.abbr?.trim() && entry.meaning?.trim());
+const vocabMeanings = [...new Set(vocabQuizEntries.map(entry => entry.meaning.trim()))];
+
+function shuffle(items) {
+    for (let index = items.length - 1; index > 0; index--) {
+        const randomIndex = Math.floor(Math.random() * (index + 1));
+        [items[index], items[randomIndex]] = [items[randomIndex], items[index]];
+    }
+    return items;
+}
 
 function renderQuizTab() {
     document.getElementById('quiz-menu').classList.remove('hidden');
     document.getElementById('quiz-active').classList.add('hidden');
     document.getElementById('quiz-result').classList.add('hidden');
-    
-    const sel = document.getElementById('quiz-count-selector');
-    sel.innerHTML = '';
-    ALL_SET_COUNTS.forEach(c => {
-        const btn = document.createElement('button');
-        btn.className = `flex-1 py-2 rounded-xl font-bold border transition-colors ${quizCount === c ? 'bg-[var(--primary)] text-white border-[var(--primary)]' : 'bg-[var(--card-bg)] text-[var(--text)] border-[var(--border)]'}`;
-        btn.innerText = `${c}문제`;
-        btn.onclick = () => { quizCount = c; renderQuizTab(); };
-        sel.appendChild(btn);
-    });
 }
 
 function startQuizSet(mode, isIncorrectOnly = false) {
@@ -1227,29 +1235,27 @@ function startQuizSet(mode, isIncorrectOnly = false) {
     let pool = [];
     
     if (mode === 'vocab') {
-        let source = isIncorrectOnly ? vocabData.filter(v => state.wrong_vocab.some(w => w.id === v.id)) : vocabData;
-        pool = source.map(v => {
-            // Generate 3 wrong options
-            let others = vocabData.filter(o => o.id !== v.id);
-            others.sort(() => 0.5 - Math.random());
-            let choices = [v.meaning, others[0].meaning, others[1].meaning, others[2].meaning];
-            let ansIdx = 0;
-            // Shuffle choices
-            let cObj = choices.map((c, i) => ({c, isAns: i===0}));
-            cObj.sort(() => 0.5 - Math.random());
-            choices = cObj.map(o => o.c);
-            ansIdx = cObj.findIndex(o => o.isAns);
-            
-            return {
-                id: v.id,
-                type: 'vocab',
-                topic: v.category,
-                q: `${v.abbr} (${v.fullname || '-'})의 뜻은?`,
-                c: choices,
-                a: ansIdx,
-                ex: `[발음] ${v.pronunciation}\n${v.explanation}`
-            };
-        });
+        const source = isIncorrectOnly
+            ? vocabQuizEntries.filter(entry => state.wrong_vocab.some(wrong => wrong.id === entry.id))
+            : vocabQuizEntries;
+        if (vocabMeanings.length >= 4) {
+            pool = source.map(entry => {
+                const answer = entry.meaning.trim();
+                const distractors = shuffle(vocabMeanings.filter(meaning => meaning !== answer)).slice(0, 3);
+                const choices = shuffle([answer, ...distractors]);
+                const fullname = entry.fullname?.trim();
+                const pronunciation = entry.pronunciation?.trim();
+                return {
+                    id: entry.id,
+                    type: 'vocab',
+                    topic: entry.category,
+                    q: fullname && fullname !== entry.abbr ? `${entry.abbr} (${fullname})의 뜻은?` : `${entry.abbr}의 뜻은?`,
+                    c: choices,
+                    a: choices.indexOf(answer),
+                    ex: [pronunciation ? `[발음] ${pronunciation}` : '', entry.explanation?.trim()].filter(Boolean).join('\n')
+                };
+            });
+        }
     } else if (mode === 'mcq') {
         let source = isIncorrectOnly ? mcqData.filter(m => state.wrong_mcq.some(w => w.no === m.no)) : mcqData;
         pool = source.map(m => ({...m, type: 'mcq'}));
@@ -1263,8 +1269,8 @@ function startQuizSet(mode, isIncorrectOnly = false) {
         return;
     }
     
-    pool.sort(() => 0.5 - Math.random());
-    quizQuestions = pool.slice(0, Math.min(quizCount, pool.length));
+    const quizCount = Number(document.querySelector('input[name="quiz-count"]:checked').value);
+    quizQuestions = shuffle(pool).slice(0, quizCount);
     
     currentQIdx = 0;
     score = 0;
@@ -1297,7 +1303,8 @@ function showQuestion() {
         q.c.forEach((choice, idx) => {
             const btn = document.createElement('button');
             btn.className = 'quiz-choice w-full text-left p-4 rounded-xl font-medium text-[var(--text)] flex items-start group';
-            btn.innerHTML = `<span class="bg-[var(--bg)] text-[var(--primary)] font-bold rounded-lg px-3 py-1 mr-3 group-hover:bg-[var(--primary)] group-hover:text-white transition-colors">${idx+1}</span> <span class="flex-1 mt-0.5">${choice}</span>`;
+            btn.innerHTML = `<span class="bg-[var(--bg)] text-[var(--primary)] font-bold rounded-lg px-3 py-1 mr-3 group-hover:bg-[var(--primary)] group-hover:text-white transition-colors">${idx+1}</span> <span class="flex-1 mt-0.5"></span>`;
+            btn.lastElementChild.textContent = choice;
             btn.onclick = () => answerQuestion(idx);
             cArea.appendChild(btn);
         });
@@ -1448,7 +1455,7 @@ function filterIncorrect(tab) {
     
     let dataset = [];
     if(tab === 'vocab') dataset = state.wrong_vocab.map(w => {
-        let v = vocabData.find(x => x.id === w.id);
+        let v = vocabQuizEntries.find(x => x.id === w.id);
         return v ? {title: `${v.abbr} (${v.fullname || '-'})`, ans: v.meaning, ex: v.explanation} : null;
     });
     else if (tab === 'mcq') dataset = state.wrong_mcq.map(w => {
